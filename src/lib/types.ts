@@ -65,6 +65,15 @@ export interface CachedVault {
   pending: boolean
 }
 
+/** Locally stored WebAuthn metadata and an encrypted copy of the vault key. */
+export interface WindowsHelloConfig {
+  userId: string
+  credentialId: string
+  prfSalt: string
+  wrappedKeyIv: string
+  wrappedEncryptionKey: string
+}
+
 export const VAULT_VERSION = 2
 
 export function newId(): string {

@@ -1,22 +1,26 @@
 import { useState, type FormEvent } from 'react'
-import { Eye, EyeOff, KeyRound, LogOut } from 'lucide-react'
+import { Eye, EyeOff, Fingerprint, KeyRound, LogOut } from 'lucide-react'
 import { Button } from './ui/Button'
 import { Input } from './ui/Input'
 import { Logo } from './Logo'
 import { ThemeToggle } from './ThemeToggle'
 import { useVault } from '../context/VaultContext'
 import { useToast } from '../context/ToastContext'
-import { AUTO_LOCK_MS } from '../context/VaultContext'
 
 export function UnlockScreen() {
-  const { user, unlock, signOut } = useVault()
+  const {
+    user,
+    unlock,
+    unlockWithWindowsHello,
+    windowsHelloEnabled,
+    signOut,
+    autoLockMinutes,
+  } = useVault()
   const { toast } = useToast()
   const [password, setPassword] = useState('')
   const [show, setShow] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
-  const minutes = Math.round(AUTO_LOCK_MS / 60000)
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
@@ -28,6 +32,20 @@ export function UnlockScreen() {
       toast('Cofre desbloqueado.', 'success')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao desbloquear.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function onWindowsHello() {
+    setError(null)
+    setBusy(true)
+    try {
+      await unlockWithWindowsHello()
+      setPassword('')
+      toast('Cofre desbloqueado com Windows Hello.', 'success')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Falha ao desbloquear com Windows Hello.')
     } finally {
       setBusy(false)
     }
@@ -82,8 +100,20 @@ export function UnlockScreen() {
             Desbloquear
           </Button>
 
+          {windowsHelloEnabled && (
+            <Button
+              type="button"
+              variant="secondary"
+              loading={busy}
+              className="w-full"
+              onClick={() => void onWindowsHello()}
+            >
+              <Fingerprint size={16} /> Desbloquear com Windows Hello
+            </Button>
+          )}
+
           <p className="text-center text-xs text-ink-tertiary">
-            Bloqueio automático após {minutes} min de inatividade.
+            Bloqueio automático após {autoLockMinutes} min de inatividade.
           </p>
         </form>
 

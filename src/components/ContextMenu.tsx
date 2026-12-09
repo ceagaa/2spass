@@ -23,6 +23,8 @@ interface ContextMenuProps {
   align?: 'start' | 'end'
   className?: string
   triggerClassName?: string
+  triggerIcon?: ReactNode
+  menuFooter?: ReactNode
 }
 
 export function ContextMenu({
@@ -31,6 +33,8 @@ export function ContextMenu({
   align = 'end',
   className = '',
   triggerClassName = '',
+  triggerIcon,
+  menuFooter,
 }: ContextMenuProps) {
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
@@ -140,7 +144,7 @@ export function ContextMenu({
           /\bp-/.test(triggerClassName) ? '' : 'p-2'
         } ${triggerClassName}`}
       >
-        <MoreVertical size={17} />
+        {triggerIcon ?? <MoreVertical size={17} />}
       </button>
 
       {open && pos && (
@@ -170,6 +174,11 @@ export function ContextMenu({
               {item.label}
             </button>
           ))}
+          {menuFooter && (
+            <div className="mt-1 border-t border-line px-2.5 py-2 text-xs text-ink-tertiary">
+              {menuFooter}
+            </div>
+          )}
         </div>
       )}
     </div>

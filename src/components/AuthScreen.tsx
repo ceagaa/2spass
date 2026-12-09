@@ -23,7 +23,7 @@ type Mode = 'signin' | 'signup'
 const HIGHLIGHTS = [
   { icon: <Lock size={15} />, text: 'Suas senhas são criptografadas no seu aparelho antes de qualquer envio.' },
   { icon: <Cloud size={15} />, text: 'O cofre acompanha você em qualquer dispositivo, com sincronização automática.' },
-  { icon: <WifiOff size={15} />, text: 'Funciona offline e bloqueia sozinho após 15 minutos de inatividade.' },
+  { icon: <WifiOff size={15} />, text: 'Funciona offline e permite ajustar o bloqueio automático por inatividade.' },
 ]
 
 export function AuthScreen() {

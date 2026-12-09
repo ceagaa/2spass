@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import {
   Cloud,
   CloudOff,
+  Clock3,
   Download,
   Loader2,
   Lock,
@@ -10,16 +11,20 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Moon,
+  Settings2,
   Share2,
   ShieldCheck,
+  Sun,
   X,
 } from 'lucide-react'
 import { useVault } from '../context/VaultContext'
 import { useToast } from '../context/ToastContext'
+import { useTheme } from '../context/ThemeContext'
 import { descendantGroupIds, credentialName } from '../lib/vault'
 import type { VaultCredential, VaultGroup, VaultItem } from '../lib/types'
 import { Logo } from './Logo'
-import { ThemeToggle } from './ThemeToggle'
+import { ContextMenu, type ContextMenuItem } from './ContextMenu'
 import { GroupTree } from './GroupTree'
 import { ItemList } from './ItemList'
 import { ItemDetail } from './ItemDetail'
@@ -28,6 +33,10 @@ import { CredentialFormModal } from './CredentialFormModal'
 import { GroupModal } from './GroupModal'
 import { ConfirmDialog } from './ConfirmDialog'
 import { useInstallPrompt } from '../hooks/useInstallPrompt'
+import { AUTO_LOCK_OPTIONS } from '../context/VaultContext'
+import { Modal } from './ui/Modal'
+import { WindowsHelloSettings } from './WindowsHelloSettings'
+import packageJson from '../../package.json'
 
 type GroupModalState =
   | { mode: 'create'; parentId: string | null }
@@ -45,6 +54,11 @@ export function Dashboard() {
     vault,
     tree,
     user,
+    windowsHelloEnabled,
+    enableWindowsHello,
+    disableWindowsHello,
+    autoLockMinutes,
+    setAutoLockMinutes,
     syncState,
     isOnline,
     lock,
@@ -59,12 +73,14 @@ export function Dashboard() {
     syncNow,
   } = useVault()
   const { toast } = useToast()
+  const { theme, toggleTheme } = useTheme()
   const { canInstall, showIOSHint, install } = useInstallPrompt()
 
   const [scope, setScope] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [groupModal, setGroupModal] = useState<GroupModalState>(null)
   const [itemModal, setItemModal] = useState<{ item: VaultItem | null; groupId: string | null } | null>(
     null,
@@ -128,6 +144,36 @@ export function Dashboard() {
         : (groupNameById.get(scope) ?? 'Grupo')
 
   const defaultGroupId = scope && scope !== 'unfiled' ? scope : null
+  const accountMenuItems: ContextMenuItem[] = [
+    {
+      key: 'theme',
+      label: theme === 'light' ? 'Tema escuro' : 'Tema claro',
+      icon: theme === 'light' ? <Moon size={15} /> : <Sun size={15} />,
+      onSelect: toggleTheme,
+    },
+    {
+      key: 'lock',
+      label: 'Bloquear agora',
+      icon: <Lock size={15} />,
+      onSelect: lock,
+    },
+    {
+      key: 'auto-lock',
+      label: 'Configurar tempo de bloqueio',
+      icon: <Clock3 size={15} />,
+      onSelect: () => setSettingsOpen(true),
+    },
+    {
+      key: 'sign-out',
+      label: 'Sair',
+      icon: <LogOut size={15} />,
+      danger: true,
+      onSelect: () => void signOut(),
+    },
+  ]
+  const email = user?.email ?? ''
+  const accountName = getAccountName(email)
+  const accountInitials = getAccountInitials(accountName)
 
   function openNewItem() {
     setItemModal({ item: null, groupId: defaultGroupId })
@@ -251,29 +297,24 @@ export function Dashboard() {
             </button>
           )}
           <SyncBadge syncState={syncState} isOnline={isOnline} onSync={syncNow} />
-          <div className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5">
-            <span className="truncate text-xs text-ink-tertiary">{user?.email}</span>
-            <div className="flex items-center gap-1">
-              <ThemeToggle />
-              <button
-                type="button"
-                onClick={lock}
-                aria-label="Bloquear cofre"
-                title="Bloquear agora"
-                className="rounded-md p-1.5 text-ink-tertiary transition hover:bg-hover/[0.06] hover:text-brand"
-              >
-                <Lock size={15} />
-              </button>
-              <button
-                type="button"
-                onClick={() => void signOut()}
-                aria-label="Sair da conta"
-                title="Sair"
-                className="rounded-md p-1.5 text-ink-tertiary transition hover:bg-hover/[0.06] hover:text-ink"
-              >
-                <LogOut size={15} />
-              </button>
+          <div className="flex items-center gap-2 rounded-md px-2 py-2">
+            <div
+              aria-hidden="true"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand/15 text-xs font-semibold text-brand"
+            >
+              {accountInitials}
             </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium text-ink">{accountName}</p>
+              <p className="truncate text-xs text-ink-tertiary">{email}</p>
+            </div>
+            <ContextMenu
+              items={accountMenuItems}
+              label="Abrir menu da conta"
+              triggerIcon={<Settings2 size={17} />}
+              triggerClassName="p-1.5"
+              menuFooter={`Versão ${packageJson.version}`}
+            />
           </div>
         </div>
       </aside>
@@ -412,8 +453,68 @@ export function Dashboard() {
         onClose={() => setConfirm(null)}
         onConfirm={() => confirm?.action()}
       />
+
+      <Modal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        title="Configurações"
+        description="Ajuste o bloqueio automático e o Windows Hello."
+        size="sm"
+      >
+        <div>
+          <label htmlFor="auto-lock-timeout" className="label-base">
+            Bloquear após inatividade
+          </label>
+          <select
+            id="auto-lock-timeout"
+            className="input-base"
+            value={autoLockMinutes}
+            onChange={(event) => {
+              const nextMinutes = AUTO_LOCK_OPTIONS.find(
+                (minutes) => String(minutes) === event.target.value,
+              )
+              if (!nextMinutes) return
+              try {
+                setAutoLockMinutes(nextMinutes)
+                toast(`Bloqueio automático ajustado para ${nextMinutes} min.`, 'success')
+              } catch {
+                toast('Não foi possível salvar essa preferência neste navegador.', 'error')
+              }
+            }}
+          >
+            {AUTO_LOCK_OPTIONS.map((minutes) => (
+              <option key={minutes} value={minutes}>
+                {minutes} {minutes === 1 ? 'minuto' : 'minutos'}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1.5 text-xs text-ink-tertiary">
+            O cofre será bloqueado automaticamente após esse período sem atividade.
+          </p>
+        </div>
+        <WindowsHelloSettings
+          enabled={windowsHelloEnabled}
+          onEnable={enableWindowsHello}
+          onDisable={disableWindowsHello}
+        />
+      </Modal>
     </div>
   )
+}
+
+function getAccountName(email: string): string {
+  const localPart = email.split('@')[0] ?? ''
+  const words = localPart.split(/[._+-]+/).filter(Boolean)
+  if (words.length === 0) return 'Usuário'
+  return words
+    .map((word) => word.charAt(0).toLocaleUpperCase('pt-BR') + word.slice(1))
+    .join(' ')
+}
+
+function getAccountInitials(name: string): string {
+  const words = name.split(/\s+/).filter(Boolean)
+  if (words.length > 1) return words.slice(0, 2).map((word) => word.charAt(0)).join('')
+  return (words[0] ?? 'U').slice(0, 2).toLocaleUpperCase('pt-BR')
 }
 
 function SyncBadge({
