@@ -80,7 +80,7 @@ export async function createWindowsHelloConfig(
     throw new Error('Atualize o navegador para habilitar o desbloqueio com Windows Hello.')
   }
   const capabilities = await PublicKeyCredential.getClientCapabilities()
-  if (capabilities.prf !== true) {
+  if (capabilities['extension:prf'] !== true) {
     throw new Error('Este navegador ou dispositivo não oferece suporte ao desbloqueio seguro com Windows Hello.')
   }
   if (!(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())) {
