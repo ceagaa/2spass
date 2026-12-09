@@ -13,10 +13,8 @@ import {
   decryptJSON,
   deriveAuthSecret,
   deriveEncryptionKey,
-  deriveEncryptionKeyBytes,
   deriveMasterKeyBytes,
   encryptJSON,
-  importEncryptionKey,
   type Bytes,
 } from '../lib/crypto'
 import {
@@ -43,11 +41,7 @@ import {
 import {
   cacheVault,
   getCachedVault,
-  getWindowsHelloConfig,
-  removeWindowsHelloConfig,
-  saveWindowsHelloConfig,
 } from '../lib/storage'
-import { createWindowsHelloConfig, unwrapWindowsHelloKey } from '../lib/windowsHello'
 import { useAutoLock } from '../hooks/useAutoLock'
 import { useToast } from './ToastContext'
 import { wipeAllScheduled } from '../lib/clipboard'
@@ -73,10 +67,6 @@ interface VaultContextValue {
   status: VaultStatus
   user: AuthUser | null
   vault: VaultData | null
-  windowsHelloEnabled: boolean
-  enableWindowsHello: (masterPassword: string) => Promise<void>
-  disableWindowsHello: () => Promise<void>
-  unlockWithWindowsHello: () => Promise<void>
   autoLockMinutes: AutoLockMinutes
   setAutoLockMinutes: (minutes: AutoLockMinutes) => void
   tree: GroupNode[]
@@ -109,7 +99,6 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null)
   const [status, setStatus] = useState<VaultStatus>('loading')
   const [vault, setVault] = useState<VaultData | null>(null)
-  const [windowsHelloEnabled, setWindowsHelloEnabled] = useState(false)
   const [autoLockMinutes, setAutoLockMinutesState] = useState<AutoLockMinutes>(
     getInitialAutoLockMinutes,
   )
@@ -119,7 +108,6 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   // Sensitive material — kept ONLY in refs (volatile memory), never in state/localStorage.
   const encKeyRef = useRef<CryptoKey | null>(null)
   const vaultSaltRef = useRef<string>('')
-  const encryptedDataRef = useRef<string | null>(null)
   const userIdRef = useRef<string | null>(null)
   const pendingRef = useRef(false)
   const vaultRef = useRef<VaultData | null>(null)
@@ -142,7 +130,6 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const lock = useCallback(() => {
     encKeyRef.current = null
     vaultSaltRef.current = ''
-    encryptedDataRef.current = null
     pendingRef.current = false
     vaultRef.current = null
     setVault(null)
@@ -155,31 +142,6 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     timeoutMs: autoLockMinutes * 60_000,
     onLock: lock,
   })
-
-  useEffect(() => {
-    let active = true
-    setWindowsHelloEnabled(false)
-    if (!user?.id) return
-
-    getWindowsHelloConfig(user.id)
-      .then((config) => {
-        if (active) setWindowsHelloEnabled(Boolean(config))
-      })
-      .catch((error: unknown) => {
-        if (active) {
-          toast(
-            error instanceof Error
-              ? `Não foi possível carregar a configuração do Windows Hello: ${error.message}`
-              : 'Não foi possível carregar a configuração do Windows Hello.',
-            'error',
-          )
-        }
-      })
-
-    return () => {
-      active = false
-    }
-  }, [user?.id, toast])
 
   /* ---------------- session bootstrap ---------------- */
   useEffect(() => {
@@ -256,7 +218,6 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       try {
         const ciphertext = await encryptJSON(encKey, next)
         if (encKeyRef.current !== encKey) return
-        encryptedDataRef.current = ciphertext
         const stamp = new Date().toISOString()
         await cacheVault({
           userId: uid,
@@ -293,14 +254,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   }, [toast])
 
   /* ---------------- key setup ---------------- */
-  const activateWithEncryptionKey = useCallback(
-    async (
-      targetUser: AuthUser,
-      encKey: CryptoKey,
-      salt: string,
-      encrypted: string | null,
-      invalidKeyMessage: string,
-    ) => {
+  const activate = useCallback(
+    async (targetUser: AuthUser, masterKeyBytes: Bytes, salt: string, encrypted: string | null) => {
+      const encKey = await deriveEncryptionKey(masterKeyBytes, salt)
+      zero(masterKeyBytes)
       encKeyRef.current = encKey
       vaultSaltRef.current = salt
       userIdRef.current = targetUser.id
@@ -313,13 +270,11 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         } catch {
           encKeyRef.current = null
           vaultSaltRef.current = ''
-          encryptedDataRef.current = null
-          throw new Error(invalidKeyMessage)
+          throw new Error('Senha mestra incorreta ou cofre corrompido.')
         }
       } else {
         data = emptyVault()
       }
-      encryptedDataRef.current = encrypted
       vaultRef.current = data
       setVault(data)
       setStatus('unlocked')
@@ -327,7 +282,6 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       if (!encrypted) {
         // first-ever unlock: persist the empty vault so the row has ciphertext
         const ciphertext = await encryptJSON(encKey, data)
-        encryptedDataRef.current = ciphertext
         try {
           const updatedAt = await pushVaultCiphertext(targetUser.id, ciphertext)
           await cacheVault({
@@ -347,21 +301,6 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       }
     },
     [],
-  )
-
-  const activate = useCallback(
-    async (targetUser: AuthUser, masterKeyBytes: Bytes, salt: string, encrypted: string | null) => {
-      const encKey = await deriveEncryptionKey(masterKeyBytes, salt)
-      zero(masterKeyBytes)
-      await activateWithEncryptionKey(
-        targetUser,
-        encKey,
-        salt,
-        encrypted,
-        'Senha mestra incorreta ou cofre corrompido.',
-      )
-    },
-    [activateWithEncryptionKey],
   )
 
   const loadVaultMaterial = useCallback(async (targetUser: AuthUser) => {
@@ -479,73 +418,6 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     [user, loadAndUnlock],
   )
 
-  const enableWindowsHello = useCallback(
-    async (masterPassword: string) => {
-      if (status !== 'unlocked' || !user?.email) {
-        throw new Error('Desbloqueie o cofre antes de configurar o Windows Hello.')
-      }
-      if (await getWindowsHelloConfig(user.id)) {
-        setWindowsHelloEnabled(true)
-        throw new Error('Windows Hello já está configurado neste navegador.')
-      }
-      const salt = vaultSaltRef.current
-      const encrypted = encryptedDataRef.current
-      if (!salt || !encrypted) {
-        throw new Error('Não foi possível validar o cofre para configurar o Windows Hello.')
-      }
-
-      const masterKeyBytes = await deriveMasterKeyBytes(masterPassword, user.email)
-      let rawEncryptionKey: Bytes | null = null
-      try {
-        rawEncryptionKey = await deriveEncryptionKeyBytes(masterKeyBytes, salt)
-        const verificationKey = await importEncryptionKey(rawEncryptionKey)
-        try {
-          await decryptJSON<unknown>(verificationKey, encrypted)
-        } catch {
-          throw new Error('Senha mestra incorreta ou cofre corrompido.')
-        }
-
-        const config = await createWindowsHelloConfig(user.id, user.email, rawEncryptionKey)
-        await saveWindowsHelloConfig(config)
-        setWindowsHelloEnabled(true)
-      } finally {
-        zero(masterKeyBytes)
-        zero(rawEncryptionKey)
-      }
-    },
-    [status, user],
-  )
-
-  const disableWindowsHello = useCallback(async () => {
-    if (!user?.id) throw new Error('Sessão inválida. Faça login novamente.')
-    await removeWindowsHelloConfig(user.id)
-    setWindowsHelloEnabled(false)
-  }, [user?.id])
-
-  const unlockWithWindowsHello = useCallback(async () => {
-    if (!user?.id || !user.email) throw new Error('Sessão inválida. Faça login novamente.')
-    const config = await getWindowsHelloConfig(user.id)
-    if (!config) {
-      setWindowsHelloEnabled(false)
-      throw new Error('Windows Hello não está configurado neste navegador.')
-    }
-
-    const rawEncryptionKey = await unwrapWindowsHelloKey(config)
-    try {
-      const encKey = await importEncryptionKey(rawEncryptionKey)
-      const material = await loadVaultMaterial(user)
-      await activateWithEncryptionKey(
-        user,
-        encKey,
-        material.salt,
-        material.encrypted,
-        'A chave do Windows Hello não corresponde a este cofre.',
-      )
-    } finally {
-      zero(rawEncryptionKey)
-    }
-  }, [user, loadVaultMaterial, activateWithEncryptionKey])
-
   const signOut = useCallback(async () => {
     lock()
     // Sai da UI antes da ida ao servidor: evita o flash da tela de desbloqueio.
@@ -637,10 +509,6 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       status,
       user,
       vault,
-      windowsHelloEnabled,
-      enableWindowsHello,
-      disableWindowsHello,
-      unlockWithWindowsHello,
       autoLockMinutes,
       setAutoLockMinutes,
       tree,
@@ -665,10 +533,6 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       status,
       user,
       vault,
-      windowsHelloEnabled,
-      enableWindowsHello,
-      disableWindowsHello,
-      unlockWithWindowsHello,
       autoLockMinutes,
       setAutoLockMinutes,
       tree,

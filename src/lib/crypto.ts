@@ -147,33 +147,19 @@ export async function deriveAuthSecret(masterKeyBytes: Bytes): Promise<string> {
   return toBase64(secret)
 }
 
-export async function deriveEncryptionKeyBytes(
-  masterKeyBytes: Bytes,
-  vaultSaltBase64: string,
-): Promise<Bytes> {
-  const vaultSalt = fromBase64(vaultSaltBase64)
-  return hkdf(masterKeyBytes, 'vault-encryption', vaultSalt, 32)
-}
-
-/** Import vault key material as a non-extractable AES-GCM CryptoKey. */
-export async function importEncryptionKey(raw: Bytes): Promise<CryptoKey> {
-  return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, [
-    'encrypt',
-    'decrypt',
-  ])
-}
-
-/** Derive and import the vault encryption key as a non-extractable CryptoKey. */
+/** Import the vault encryption key as a non-extractable AES-GCM CryptoKey. */
 export async function deriveEncryptionKey(
   masterKeyBytes: Bytes,
   vaultSaltBase64: string,
 ): Promise<CryptoKey> {
-  const raw = await deriveEncryptionKeyBytes(masterKeyBytes, vaultSaltBase64)
-  try {
-    return await importEncryptionKey(raw)
-  } finally {
-    raw.fill(0)
-  }
+  const vaultSalt = fromBase64(vaultSaltBase64)
+  const raw = await hkdf(masterKeyBytes, 'vault-encryption', vaultSalt, 32)
+  const key = await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, [
+    'encrypt',
+    'decrypt',
+  ])
+  raw.fill(0)
+  return key
 }
 
 /* ------------------------------------------------------------------ */

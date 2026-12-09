@@ -1,12 +1,11 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
-import type { CachedVault, WindowsHelloConfig } from './types'
+import type { CachedVault } from './types'
 
 /**
  * Offline cache for the *encrypted* vault blob.
  *
- * The vault cache contains ciphertext, public salts and bookkeeping metadata.
- * Windows Hello data contains only a wrapped encryption key and credential metadata.
- * No plaintext vault key or entry is persisted.
+ * Only ciphertext, the public salt and bookkeeping metadata are stored here —
+ * never the master key, the derived encryption key, or any plaintext entry.
  */
 
 interface VaultDB extends DBSchema {
@@ -16,7 +15,13 @@ interface VaultDB extends DBSchema {
   }
   windowsHello: {
     key: string
-    value: WindowsHelloConfig
+    value: {
+      userId: string
+      credentialId: string
+      prfSalt: string
+      wrappedKeyIv: string
+      wrappedEncryptionKey: string
+    }
   }
 }
 
@@ -24,13 +29,14 @@ let dbPromise: Promise<IDBPDatabase<VaultDB>> | null = null
 
 function db() {
   if (!dbPromise) {
-    dbPromise = openDB<VaultDB>('2spass-vault', 2, {
-      upgrade(database) {
+    dbPromise = openDB<VaultDB>('2spass-vault', 3, {
+      upgrade(database, oldVersion) {
         if (!database.objectStoreNames.contains('vaults')) {
           database.createObjectStore('vaults', { keyPath: 'userId' })
         }
-        if (!database.objectStoreNames.contains('windowsHello')) {
-          database.createObjectStore('windowsHello', { keyPath: 'userId' })
+        // Remove the obsolete local key envelope created by earlier app versions.
+        if (oldVersion < 3 && database.objectStoreNames.contains('windowsHello')) {
+          database.deleteObjectStore('windowsHello')
         }
       },
     })
@@ -60,21 +66,4 @@ export async function markPending(userId: string, pending: boolean): Promise<voi
 export async function clearVaultCache(userId: string): Promise<void> {
   const database = await db()
   await database.delete('vaults', userId)
-}
-
-export async function saveWindowsHelloConfig(config: WindowsHelloConfig): Promise<void> {
-  const database = await db()
-  await database.put('windowsHello', config)
-}
-
-export async function getWindowsHelloConfig(
-  userId: string,
-): Promise<WindowsHelloConfig | undefined> {
-  const database = await db()
-  return database.get('windowsHello', userId)
-}
-
-export async function removeWindowsHelloConfig(userId: string): Promise<void> {
-  const database = await db()
-  await database.delete('windowsHello', userId)
 }

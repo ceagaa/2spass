@@ -35,7 +35,6 @@ import { ConfirmDialog } from './ConfirmDialog'
 import { useInstallPrompt } from '../hooks/useInstallPrompt'
 import { AUTO_LOCK_OPTIONS } from '../context/VaultContext'
 import { Modal } from './ui/Modal'
-import { WindowsHelloSettings } from './WindowsHelloSettings'
 import packageJson from '../../package.json'
 
 type GroupModalState =
@@ -54,9 +53,6 @@ export function Dashboard() {
     vault,
     tree,
     user,
-    windowsHelloEnabled,
-    enableWindowsHello,
-    disableWindowsHello,
     autoLockMinutes,
     setAutoLockMinutes,
     syncState,
@@ -458,7 +454,7 @@ export function Dashboard() {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         title="Configurações"
-        description="Ajuste o bloqueio automático e o Windows Hello."
+        description="Ajuste o tempo de bloqueio automático do cofre."
         size="sm"
       >
         <div>
@@ -492,11 +488,6 @@ export function Dashboard() {
             O cofre será bloqueado automaticamente após esse período sem atividade.
           </p>
         </div>
-        <WindowsHelloSettings
-          enabled={windowsHelloEnabled}
-          onEnable={enableWindowsHello}
-          onDisable={disableWindowsHello}
-        />
       </Modal>
     </div>
   )
